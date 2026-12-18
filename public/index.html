@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Email Exposure Audit · V2</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div class="eyebrow"><span class="status-dot"></span> LOCAL / EVIDENCE-BASED / V2</div>
+      <h1>Email exposure, <span>with receipts.</span></h1>
+      <p>Separate breach evidence, public profiles, indexed documents, and unverified mentions. See what a stranger can retrieve without logging in, and expand any breach to see the data types it exposed. Missing sources never count as clean results.</p>
+    </header>
+
+    <section class="audit-box" aria-labelledby="audit-title">
+      <h2 id="audit-title" class="sr-only">Start an email audit</h2>
+      <form id="audit-form">
+        <label class="address-field">
+          <span>EMAIL TO AUDIT</span>
+          <div class="address-row">
+            <input id="email" type="email" maxlength="254" placeholder="you@example.com" autocomplete="off" spellcheck="false" required autofocus>
+            <button id="run" class="primary" type="submit">Run audit <span aria-hidden="true">→</span></button>
+          </div>
+        </label>
+        <details class="options">
+          <summary>Options &amp; aliases</summary>
+          <div class="option-grid">
+            <label>
+              <span>Aliases <small>(up to 3, comma separated)</small></span>
+              <input id="aliases" type="text" placeholder="old@example.com, you+tag@example.com" spellcheck="false">
+            </label>
+            <label>
+              <span>Public-search depth</span>
+              <select id="depth">
+                <option value="standard">Standard · 4 queries per target/provider</option>
+                <option value="thorough">Thorough · 6 queries per target/provider</option>
+              </select>
+            </label>
+            <label class="check"><input id="verify" type="checkbox" checked> Verify accessible HTML/text pages</label>
+            <label class="check"><input id="save" type="checkbox" checked> Save JSON in <code>reports/</code></label>
+          </div>
+        </details>
+      </form>
+      <div id="integrations" class="integrations" aria-live="polite">Checking source configuration…</div>
+    </section>
+
+    <div id="run-meta" class="run-meta" aria-live="polite"></div>
+    <section id="summary" aria-label="Audit summary"></section>
+
+    <section id="public-profile" class="public-section hidden" aria-labelledby="public-title">
+      <div class="section-heading"><h2 id="public-title">What a stranger can see</h2><span id="public-count"></span></div>
+      <p class="section-help">Public profile artefacts an unauthenticated visitor can retrieve from the checked sources. A name or photo is a lead, not proof of identity.</p>
+      <div id="public-profiles" class="public-profiles"></div>
+      <div id="public-limits" class="public-limits"></div>
+    </section>
+
+    <div class="workspace">
+      <aside class="source-panel">
+        <div class="section-heading"><h2>Source status</h2><span id="source-progress"></span></div>
+        <p class="section-help">Unavailable and incomplete checks are shown separately from true negative results.</p>
+        <div id="sources" class="sources"></div>
+      </aside>
+
+      <section class="finding-panel" aria-labelledby="findings-title">
+        <div class="section-heading">
+          <h2 id="findings-title">Findings</h2>
+          <button id="download" class="secondary hidden" type="button">Download JSON</button>
+        </div>
+        <div id="findings" class="findings"></div>
+      </section>
+    </div>
+
+    <section id="actions-section" class="lower-section hidden">
+      <div class="section-heading"><h2>Recommended next steps</h2></div>
+      <ol id="actions" class="actions"></ol>
+    </section>
+
+    <details id="manual-section" class="lower-section manual hidden">
+      <summary>Manual exact-address searches</summary>
+      <p>These open public search pages. Review low-confidence results yourself when automated search is not configured.</p>
+      <div id="manual-links" class="manual-links"></div>
+    </details>
+
+    <section class="saved-section">
+      <div class="section-heading"><h2>Saved reports</h2><button id="refresh" class="text-button" type="button">Refresh</button></div>
+      <div class="saved-row">
+        <select id="saved" aria-label="Saved report"><option value="">Load a previous report…</option></select>
+      </div>
+    </section>
+
+    <footer>
+      <strong>Local only.</strong> This server binds to 127.0.0.1. Connectors query third-party public services using the audited address; Gravatar receives a hash. No login, registration, or password-reset flows are used.<br>
+      “Not found” applies only to a source that completed successfully. Public exposure does not prove that the address is the account’s login.
+    </footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
