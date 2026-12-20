@@ -1,5 +1,7 @@
 import { credentials, MAX_ALIASES, SEVERITY_ORDER } from "./config.mjs";
 import { canonicalUrl, isValidEmail, messageOf, normalizeEmail, sourceResult } from "./core.mjs";
+import { buildCoverageLedger, decorateSources } from "./source-catalog.mjs";
+import { mergeExposure } from "./exposure.mjs";
 import { auditGravatar } from "./checks/gravatar.mjs";
 import { auditStealerLogs } from "./checks/stealer.mjs";
 import { auditLeakCheck } from "./checks/leakcheck.mjs";
@@ -7,8 +9,14 @@ import { auditHIBP } from "./checks/hibp.mjs";
 import { auditOpenPGP } from "./checks/openpgp.mjs";
 import { auditGitHubCommits, auditGitHubMentions } from "./checks/github.mjs";
 import { auditWebSearch, manualSearches } from "./checks/websearch.mjs";
+import { auditAddressProfile } from "./checks/address.mjs";
+import { buildExposureSummary } from "./exposure-summary.mjs";
+import { buildIdentityGraph } from "./identity.mjs";
+import { auditGitLabMentions } from "./checks/gitlab.mjs";
+import { auditStackOverflowMentions } from "./checks/stackexchange.mjs";
+import { auditHibsDomain } from "./checks/hibs.mjs";
 
-function uniqueFindings(sources) {
+export function uniqueFindings(sources) {
   const all = sources.flatMap((source) => source.findings);
   const map = new Map();
   for (const item of all) {
@@ -19,6 +27,7 @@ function uniqueFindings(sources) {
       if ((SEVERITY_ORDER[item.severity] ?? 9) < (SEVERITY_ORDER[existing.severity] ?? 9)) existing.severity = item.severity;
       if (item.confidence === "high") existing.confidence = "high";
       if (item.evidence?.state === "verified_live") existing.evidence = item.evidence;
+      existing.exposure = mergeExposure(existing.exposure, item.exposure);
       existing.duplicateSources = [...new Set([...(existing.duplicateSources || [existing.source]), item.source])];
     }
   }
@@ -61,6 +70,9 @@ function recommendations(findings) {
   if (findings.some((f) => f.type === "public_commit")) {
     actions.push("Review exposed commit metadata. Configure a provider-supplied no-reply address for future commits; removal from existing history may require repository-specific remediation.");
   }
+  if (findings.some((f) => f.type === "domain_impersonation_risk")) {
+    actions.push("Validate lookalike-domain candidates through the provider and official reporting channels. Do not assume every lookalike is malicious or that this domain research is breach evidence.");
+  }
   if (findings.some((f) => f.type === "public_profile")) {
     actions.push("Review public profiles and remove stale contact details or linked identities you did not intend to publish.");
   }
@@ -92,7 +104,7 @@ export function buildPublicProfile(sources) {
       "Microsoft/Teams/Skype avatars and other login-gated profiles are not checked.",
     ],
     manualChecks: [{
-      label: "Google public profile",
+      label: "Google public profile", audience: "self_only",
       url: "https://myaccount.google.com/personal-info",
       note: "Automated Google profile lookup relies on undocumented endpoints and is not included. Review your public name and photo in Google Account while signed in.",
     }],
@@ -118,24 +130,29 @@ export async function buildReport(inputEmail, options = {}) {
     keys: credentials(options.credentials || {}),
     webDepth,
     verifyWeb,
+    mxLookup: options.mxLookup !== false,
+    resolveMx: options.resolveMx,
+    mxTimeoutMs: options.mxTimeoutMs,
     hibpDelayMs: options.hibpDelayMs,
     maxCommitPages: options.maxCommitPages,
   };
   const onEvent = options.onEvent || (() => {});
   const startedAt = new Date().toISOString();
   const report = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     email,
     targets,
     startedAt,
-    options: { webDepth, verifyWeb },
+    options: { webDepth, verifyWeb, mxLookup: ctx.mxLookup },
     manualSearches: manualSearches(targets, webDepth),
   };
+  const addressProfilesPromise = Promise.all(targets.map((target) => auditAddressProfile(target, ctx)));
   const jobs = [];
   const add = (source, label, target, worker) => jobs.push({ source, label, target, worker });
   // HIBP limits are per key, so do not let aliases bypass its pacing by running
   // several target-specific jobs concurrently in the general worker pool.
   let hibpQueue = Promise.resolve();
+  const hibsDomains = new Set();
   for (const target of targets) {
     add("gravatar", "Gravatar", target, () => auditGravatar(target, ctx));
     add("hudson_rock", "Hudson Rock infostealer logs", target, () => auditStealerLogs(target, ctx));
@@ -143,6 +160,13 @@ export async function buildReport(inputEmail, options = {}) {
     add("openpgp", "OpenPGP keyserver", target, () => auditOpenPGP(target, ctx));
     add("github_commits", "GitHub commit authors", target, () => auditGitHubCommits(target, ctx));
     add("github_mentions", "GitHub issues and pull requests", target, () => auditGitHubMentions(target, ctx));
+    add("stackoverflow_mentions", "Stack Overflow question bodies", target, () => auditStackOverflowMentions(target, ctx));
+    if (ctx.keys.gitlab) add("gitlab_mentions", "GitLab issues", target, () => auditGitLabMentions(target, ctx));
+    const domain = target.split("@")[1];
+    if (ctx.keys.hibs && !hibsDomains.has(domain)) {
+      hibsDomains.add(domain);
+      add("hibs_domain", "Have I Been Squatted domain check", target, () => auditHibsDomain(target, ctx));
+    }
     if (ctx.keys.hibp) add("hibp", "Have I Been Pwned", target, () => {
       const next = hibpQueue.then(() => auditHIBP(target, ctx));
       hibpQueue = next.catch(() => {});
@@ -159,6 +183,14 @@ export async function buildReport(inputEmail, options = {}) {
     source: "web_search", label: "Automated public-web discovery", target: null,
     worker: async () => sourceResult("web_search", "Automated public-web discovery", null, "not_configured", [], { error: "Configure Brave Search or Google Custom Search; manual query links remain available." }),
   });
+  if (!ctx.keys.gitlab) jobs.push({
+    source: "gitlab_mentions", label: "GitLab issues", target: null,
+    worker: async () => sourceResult("gitlab_mentions", "GitLab issues", null, "not_configured", [], { error: "Set GITLAB_TOKEN with read_api scope to enable GitLab issue searches." }),
+  });
+  if (!ctx.keys.hibs) jobs.push({
+    source: "hibs_domain", label: "Have I Been Squatted domain check", target: null,
+    worker: async () => sourceResult("hibs_domain", "Have I Been Squatted domain check", null, "not_configured", [], { error: "Set HIBS_API_KEY with lookup:squat scope to enable domain-impersonation checks." }),
+  });
 
   const sources = [];
   onEvent({ type: "start", email, targets, startedAt, sourceCount: jobs.length, manualSearches: report.manualSearches });
@@ -172,6 +204,7 @@ export async function buildReport(inputEmail, options = {}) {
       if (options.signal?.aborted) throw error;
       result = sourceResult(job.source, job.label, job.target, "unavailable", [], { error: messageOf(error) });
     }
+    result = decorateSources([result])[0];
     result.durationMs = Date.now() - started;
     sources.push(result);
     onEvent({ type: "source", result });
@@ -179,11 +212,18 @@ export async function buildReport(inputEmail, options = {}) {
   });
 
   sources.sort((a, b) => a.label.localeCompare(b.label) || String(a.target).localeCompare(String(b.target)));
-  report.sources = sources;
-  report.findings = uniqueFindings(sources);
+  report.sources = decorateSources(sources);
+  report.addressProfiles = await addressProfilesPromise;
+  report.coverage = buildCoverageLedger(report.sources);
+  report.findings = uniqueFindings(report.sources);
   report.summary = summarize(sources, report.findings);
   report.recommendations = recommendations(report.findings);
-  report.publicProfile = buildPublicProfile(sources);
+  report.publicProfile = buildPublicProfile(report.sources);
+  report.identity = buildIdentityGraph(report.targets, report.sources);
+  report.exposureSummary = buildExposureSummary({
+    findings: report.findings, coverage: report.coverage, targets: report.targets, publicProfile: report.publicProfile,
+  });
+  report.targetComparisons = report.exposureSummary.targetComparisons;
   report.finishedAt = new Date().toISOString();
   report.elapsedMs = Date.parse(report.finishedAt) - Date.parse(startedAt);
   onEvent({ type: "done", report });

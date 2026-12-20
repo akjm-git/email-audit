@@ -36,10 +36,29 @@ export async function auditGravatar(email, ctx) {
       links,
       accounts,
     };
+    const dataExposed = ["email_address", "photo"];
+    if (links.length) dataExposed.push("website");
+    if (entry.displayName) dataExposed.push("name");
+    if (entry.currentLocation) dataExposed.push("location");
+    if (aboutMe) dataExposed.push("bio");
+    if (accounts.length) dataExposed.push("linked_accounts", "social_links", "handle");
+    const pivots = [
+      { from: email, to: profileUrl, basis: "Gravatar returned this profile for the address hash.", confidence: "high" },
+      ...[...accounts, ...links].filter((item) => item.url).map((item) => ({
+        from: profileUrl, to: item.url,
+        basis: "Link explicitly declared on the public Gravatar profile.", confidence: "high",
+      })),
+    ];
     return sourceResult(source, label, email, "found", [finding(
       source, email, "public_profile", "Public Gravatar profile",
       details,
-      { url: profileUrl, items: [...accounts, ...links], severity: accounts.length ? "warn" : "info" },
+      {
+        url: profileUrl, items: [...accounts, ...links], severity: accounts.length ? "warn" : "info",
+        exposure: {
+          audience: "public_web", visibility: "public_api", discoverability: "hash_lookup",
+          dataExposed, pivots, identityLinked: true,
+        },
+      },
     )], { profile });
   } catch (error) {
     if (ctx.signal?.aborted) throw error;

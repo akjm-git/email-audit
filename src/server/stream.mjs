@@ -39,6 +39,7 @@ export function streamAudit(req, res, url, save, audit) {
     aliases,
     webDepth: url.searchParams.get("depth") === "thorough" ? "thorough" : "standard",
     verifyWeb: url.searchParams.get("verify") !== "0",
+    mxLookup: url.searchParams.get("mx") !== "0",
     signal: controller.signal,
     onEvent(event) {
       if (event.type === "done" && save) {

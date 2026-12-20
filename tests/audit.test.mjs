@@ -6,7 +6,7 @@ import {
 } from "../audit.mjs";
 import { createAuditServer } from "../server.mjs";
 
-const noKeys = { hibp: "", github: "", brave: "", googleKey: "", googleCx: "" };
+const noKeys = { hibp: "", github: "", gitlab: "", hibs: "", brave: "", googleKey: "", googleCx: "" };
 const context = (fetchImpl, extra = {}) => ({ fetchImpl, keys: noKeys, hibpDelayMs: 0, ...extra });
 
 test("a failed Gravatar lookup is unavailable, never a negative result", async () => {
@@ -35,7 +35,7 @@ test("query plans are bounded and thorough mode adds targeted discovery", () => 
   const standard = searchQueries("person@example.com");
   const thorough = searchQueries("person@example.com", "thorough");
   assert.equal(standard.length, 4);
-  assert.equal(thorough.length, 6);
+  assert.equal(thorough.length, 9);
   assert.ok(standard.every((q) => q.query.includes('"person@example.com"')));
   assert.ok(thorough.some((q) => q.category === "public_paste"));
 });
@@ -63,11 +63,12 @@ test("full pipeline returns explicit source states under total provider failure"
     fetchImpl: async () => new Response("down", { status: 503 }),
     credentials: noKeys,
     hibpDelayMs: 0,
+    mxLookup: false,
   });
   assert.equal(report.findings.length, 0);
   assert.equal(report.summary.sources.notFound, 0);
   assert.ok(report.summary.sources.unavailable >= 6);
-  assert.equal(report.summary.sources.notConfigured, 2);
+  assert.equal(report.summary.sources.notConfigured, 4);
   assert.equal(report.manualSearches.length, 4);
 });
 

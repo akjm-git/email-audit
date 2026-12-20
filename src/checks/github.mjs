@@ -1,5 +1,25 @@
-import { finding, messageOf, sourceResult } from "../core.mjs";
+import { containsExactEmail, finding, messageOf, sourceResult } from "../core.mjs";
 import { request } from "../http.mjs";
+
+const GITHUB_PROFILE_TAGS = {
+  Name: "name", Username: "handle", Bio: "bio", Company: "employer",
+  Location: "location", Website: "website", "X / Twitter": "social_links",
+};
+const commitDataExposed = (commits, profiles) => [...new Set([
+  "email_address", "commit_metadata",
+  ...(commits.some((commit) => commit.author) ? ["name"] : []),
+  ...(commits.some((commit) => commit.authorLogin) ? ["handle"] : []),
+  ...profiles.flatMap((profile) => [
+    ...(profile.avatarUrl ? ["photo"] : []),
+    ...(profile.fields || []).map((field) => GITHUB_PROFILE_TAGS[field.label]).filter(Boolean),
+  ]),
+])];
+const profilePivots = (email, profiles) => profiles.flatMap((profile) => [
+  { from: email, to: profile.profileUrl, basis: "GitHub verified this profile behind an exact-address public commit.", confidence: "high" },
+  ...(profile.links || []).map((link) => ({
+    from: profile.profileUrl, to: link.url, basis: `${link.name || "Link"} explicitly published on the linked public GitHub profile.`, confidence: "high",
+  })),
+]);
 
 function gitHubProfile(user, target) {
   const login = user.login;
@@ -22,7 +42,10 @@ function gitHubProfile(user, target) {
     avatarUrl: user.avatar_url || null,
     avatar: { provider: "github", login },
     fields,
-    links: blog ? [{ name: "Website", url: blog }] : [],
+    links: [
+      ...(blog ? [{ name: "Website", url: blog }] : []),
+      ...(user.twitter_username ? [{ name: "X / Twitter", url: `https://x.com/${encodeURIComponent(user.twitter_username)}` }] : []),
+    ],
   };
 }
 
@@ -87,7 +110,13 @@ export async function auditGitHubCommits(email, ctx) {
   return sourceResult(source, label, email, "found", [finding(
     source, email, "public_commit", `${commits.length} verified public commit${commits.length === 1 ? "" : "s"}`,
     `Exact author-address matches from ${sampled} sampled search results. This is a bounded search, not necessarily a complete history.`,
-    { severity: "warn", items: commits.slice(0, 100) },
+    {
+      severity: "warn", items: commits.slice(0, 100),
+      exposure: {
+        audience: "public_web", visibility: "public_api", discoverability: "exact_address_search",
+        dataExposed: commitDataExposed(commits, profiles), pivots: profilePivots(email, profiles), identityLinked: true,
+      },
+    },
   )], {
     sampled,
     profiles,
@@ -104,7 +133,7 @@ export async function auditGitHubMentions(email, ctx) {
     const q = encodeURIComponent(`"${email}" in:title,body`);
     const r = await request(`https://api.github.com/search/issues?q=${q}&per_page=50`, ctx, { headers, timeout: 25000 });
     if (r.status !== 200 || !r.json) throw new Error(`GitHub mention search returned HTTP ${r.status}`);
-    const items = (r.json.items || []).filter((item) => `${item.title || ""}\n${item.body || ""}`.toLowerCase().includes(email)).map((item) => ({
+    const items = (r.json.items || []).filter((item) => containsExactEmail(`${item.title || ""}\n${item.body || ""}`, email)).map((item) => ({
       name: item.title,
       kind: item.pull_request ? "pull_request" : "issue",
       repository: item.repository_url?.split("/repos/")[1] || null,
@@ -116,7 +145,13 @@ export async function auditGitHubMentions(email, ctx) {
     return sourceResult(source, label, email, "found", [finding(
       source, email, "public_mention", `${items.length} verified GitHub issue or pull-request mention${items.length === 1 ? "" : "s"}`,
       "The exact address was confirmed in the returned title or body.",
-      { items },
+      {
+        items,
+        exposure: {
+          audience: "public_web", visibility: "public_api", discoverability: "exact_address_search",
+          dataExposed: ["email_address", "public_mention"], identityLinked: null,
+        },
+      },
     )]);
   } catch (error) {
     if (ctx.signal?.aborted) throw error;

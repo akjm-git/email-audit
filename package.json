@@ -1,6 +1,6 @@
 {
-  "name": "email-exposure-audit-v2",
-  "version": "2.0.0",
+  "name": "email-exposure-audit-v3",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "description": "Local, evidence-based email breach and public-exposure audit",

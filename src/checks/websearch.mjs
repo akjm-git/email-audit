@@ -1,7 +1,15 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { canonicalUrl, finding, messageOf, sourceResult } from "../core.mjs";
+import { canonicalUrl, containsExactEmail, finding, messageOf, sourceResult } from "../core.mjs";
 import { request } from "../http.mjs";
+
+const WEB_EXPOSURE_DATA = {
+  public_document: ["email_address", "document_mention", "public_mention"],
+  public_paste: ["email_address", "paste_mention", "public_mention"],
+  public_profile: ["email_address", "public_mention", "linked_accounts"],
+  public_commit: ["email_address", "commit_metadata", "public_mention"],
+  public_mention: ["email_address", "public_mention"],
+};
 
 export function searchQueries(email, depth = "standard") {
   const e = `"${email}"`;
@@ -14,7 +22,10 @@ export function searchQueries(email, depth = "standard") {
   if (depth === "thorough") {
     queries.push(
       { category: "public_profile", label: "Social and identity profiles", query: `${e} (site:keybase.io OR site:linkedin.com/in OR site:about.me)` },
-      { category: "public_paste", label: "Public paste sites", query: `${e} (site:pastebin.com OR site:rentry.co)` },
+      { category: "public_paste", label: "Public paste sites", query: `${e} (site:pastebin.com OR site:rentry.co OR site:controlc.com OR site:justpaste.it)` },
+      { category: "public_document", label: "CV and resume documents", query: `${e} (resume OR cv OR filetype:doc OR filetype:docx)` },
+      { category: "public_mention", label: "Forums and Q&A", query: `${e} (site:reddit.com OR site:stackoverflow.com OR site:stackexchange.com)` },
+      { category: "public_mention", label: "Package registries", query: `${e} (site:npmjs.com OR site:pypi.org OR site:rubygems.org OR site:packagist.org)` },
     );
   }
   return queries;
@@ -22,16 +33,16 @@ export function searchQueries(email, depth = "standard") {
 
 export function manualSearches(targets, depth) {
   return targets.flatMap((target) => searchQueries(target, depth).map((q) => ({
-    target, ...q, url: `https://www.google.com/search?${new URLSearchParams({ q: q.query })}`,
+    target, ...q, audience: "public_web", url: `https://www.google.com/search?${new URLSearchParams({ q: q.query })}`,
   })));
 }
 
 export function classifyWebResult(result, fallback = "public_mention") {
   const value = `${result.url || ""} ${result.title || ""}`.toLowerCase();
-  if (/pastebin\.com|rentry\.co/.test(value)) return "public_paste";
-  if (/\.pdf(?:$|[?#])|\.xlsx?(?:$|[?#])|\.csv(?:$|[?#])/.test(value)) return "public_document";
+  if (/pastebin\.com|rentry\.co|controlc\.com|justpaste\.it/.test(value)) return "public_paste";
+  if (/\.(?:pdf|docx?|xlsx?|csv)(?:$|[?#])/.test(value)) return "public_document";
   if (/github\.com|gitlab\.com|bitbucket\.org/.test(value) && /\/commit\/|\/commits\/|\/pull\/|\/issues\//.test(value)) return "public_commit";
-  if (/gravatar\.com|keybase\.io|linkedin\.com\/in|about\.me|\/profile|\/contact|\/about/.test(value)) return "public_profile";
+  if (/gravatar\.com|keybase\.io|linkedin\.com\/in|about\.me|stackoverflow\.com\/users|stackexchange\.com\/users|reddit\.com\/user|\/profile|\/contact|\/about/.test(value)) return "public_profile";
   return fallback;
 }
 
@@ -93,7 +104,7 @@ async function verifyCandidate(candidate, email, ctx) {
       if (r.status !== 200 || !/^text\/(?:html|plain)\b|^application\/xhtml\+xml\b/i.test(contentType)) {
         return { state: "fetch_unavailable" };
       }
-      const matched = normalizedPageText(r.text).includes(email);
+      const matched = containsExactEmail(normalizedPageText(r.text), email);
       return { state: matched ? "verified_live" : "fetch_unavailable", finalUrl: current.toString() };
     }
   } catch (error) {
@@ -167,25 +178,34 @@ export async function auditWebSearch(email, provider, ctx) {
       candidate.verification = await verifyCandidate(candidate, email, ctx);
     });
   }
-  const findings = values.map((candidate) => {
+  const findings = [];
+  for (const candidate of values) {
     const state = candidate.verification?.state || "search_snippet_only";
     const text = `${candidate.title}\n${candidate.description}`.toLowerCase();
-    const exactSnippet = normalizedPageText(text).includes(email);
+    const exactSnippet = containsExactEmail(normalizedPageText(text), email);
     const confidence = state === "verified_live" ? "high" : exactSnippet ? "medium" : "low";
+    // Search engines return loosely matched pages (contact forms, email-finder
+    // tools, unrelated blog posts). If the address is neither confirmed on the
+    // live page nor present in the title/snippet, the hit is noise: suppress it.
+    if (confidence === "low") continue;
     const type = candidate.categories.has("public_document") ? "public_document" : [...candidate.categories][0];
-    const titlePrefix = confidence === "low" ? "Possible public mention — verify: " : "";
-    return finding(source, email, type, `${titlePrefix}${candidate.title}`, candidate.description || "Search result; no snippet was supplied.", {
+    findings.push(finding(source, email, type, candidate.title, candidate.description || "Search result; no snippet was supplied.", {
       url: candidate.url,
       severity: type === "public_document" || type === "public_paste" ? "warn" : "info",
       confidence,
+      exposure: {
+        audience: "public_web", visibility: "public_indexed", discoverability: "exact_address_search",
+        dataExposed: WEB_EXPOSURE_DATA[type] || WEB_EXPOSURE_DATA.public_mention,
+        identityLinked: ["public_profile", "public_commit"].includes(type) ? true : null,
+      },
       evidence: {
         state,
         observedAt: new Date().toISOString(),
         queries: [...candidate.matchedQueries],
         ...(candidate.verification?.finalUrl ? { finalUrl: candidate.verification.finalUrl } : {}),
       },
-    });
-  });
+    }));
+  }
   if (!findings.length && errors.length === queries.length) {
     return sourceResult(source, label, email, "unavailable", [], { error: errors.join("; ") });
   }

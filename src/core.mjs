@@ -1,9 +1,27 @@
 import { createHash } from "node:crypto";
+import { normalizeExposure } from "./exposure.mjs";
 
 const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 export const normalizeEmail = (value) => String(value ?? "").trim().toLowerCase();
 export const isValidEmail = (value) => value.length <= 254 && EMAIL_RE.test(value);
+const ADJACENT_EMAIL_CHAR = /[a-z0-9@.!#$%&'*+\/=?^_`{|}~-]/i;
+/** Prevent person@example.com matching inside notperson@example.com or person@example.com.evil. */
+export function containsExactEmail(text, email) {
+  const haystack = String(text || "").toLowerCase();
+  const needle = normalizeEmail(email);
+  if (!needle) return false;
+  let offset = 0;
+  while (offset <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, offset);
+    if (index < 0) return false;
+    const before = index > 0 ? haystack[index - 1] : "";
+    const after = haystack[index + needle.length] || "";
+    if (!ADJACENT_EMAIL_CHAR.test(before) && !ADJACENT_EMAIL_CHAR.test(after)) return true;
+    offset = index + 1;
+  }
+  return false;
+}
 export const messageOf = (error) => String(error?.message || error);
 export const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 export const md5 = (value) => createHash("md5").update(value).digest("hex");
@@ -16,6 +34,7 @@ export function finding(source, target, type, title, detail, options = {}) {
     id, source, target, type, title, detail,
     severity: options.severity || "info",
     confidence: options.confidence || "high",
+    exposure: normalizeExposure(options.exposure),
     evidence: options.evidence || { state: "structured_source", observedAt: new Date().toISOString() },
     ...(options.url ? { url: options.url } : {}),
     ...(options.items?.length ? { items: options.items } : {}),

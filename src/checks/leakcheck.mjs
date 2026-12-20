@@ -1,4 +1,5 @@
 import { finding, messageOf, sourceResult } from "../core.mjs";
+import { dataTagsFromClasses } from "../exposure.mjs";
 import { request } from "../http.mjs";
 import { enrichLeakCheckRecords } from "../hibp-catalogue.mjs";
 
@@ -30,6 +31,14 @@ export async function auditLeakCheck(email, ctx) {
       {
         severity: hasPasswords ? "high" : "warn",
         items,
+        exposure: {
+          audience: "corpus_subscriber", visibility: "public_api", discoverability: "exact_address_search",
+          dataExposed: [...new Set([
+            "email_address", "breach_metadata",
+            ...dataTagsFromClasses([...fields, ...items.flatMap((item) => item.dataClasses || [])]),
+          ])],
+          identityLinked: true,
+        },
       },
     )]);
   } catch (error) {

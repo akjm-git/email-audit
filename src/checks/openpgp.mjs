@@ -1,4 +1,4 @@
-import { finding, messageOf, sourceResult } from "../core.mjs";
+import { containsExactEmail, finding, messageOf, sourceResult } from "../core.mjs";
 import { request } from "../http.mjs";
 
 function decodeHkp(value) {
@@ -21,7 +21,7 @@ export function parsePgpMachineResponse(text, email) {
       keys.push(currentKey);
     } else if (parts[0] === "uid") {
       const identity = decodeHkp(parts.slice(1).join(":").split(":")[0]);
-      if (identity.toLowerCase().includes(`<${email}>`) || identity.toLowerCase().includes(email)) {
+      if (containsExactEmail(identity, email)) {
         identities.push({ keyId: currentKey?.keyId || null, identity });
       }
     }
@@ -56,7 +56,17 @@ export async function auditOpenPGP(email, ctx) {
     return sourceResult(source, label, email, "found", [finding(
       source, email, "public_profile", "Public OpenPGP identity",
       `${identities.length} matching key identity${identities.length === 1 ? "" : "ies"}: ${identities.map((i) => i.identity).join("; ")}`,
-      { items: keyItems },
+      {
+        items: keyItems,
+        exposure: {
+          audience: "public_web", visibility: "public_api", discoverability: "exact_address_search",
+          dataExposed: ["email_address", "name", "key_metadata"], identityLinked: true,
+          pivots: identities.flatMap((item) => {
+            const key = keyItems.find((candidate) => candidate.name === item.keyId);
+            return key ? [{ from: email, to: key.url, basis: "The public keyserver returned this key UID for the exact address.", confidence: "high" }] : [];
+          }),
+        },
+      },
     )], { profile });
   } catch (error) {
     if (ctx.signal?.aborted) throw error;

@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Email Exposure Audit · V2</title>
+  <title>Email Exposure Audit · V3</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <main class="shell">
     <header class="hero">
-      <div class="eyebrow"><span class="status-dot"></span> LOCAL / EVIDENCE-BASED / V2</div>
+      <div class="eyebrow"><span class="status-dot"></span> LOCAL / EVIDENCE-BASED / V3</div>
       <h1>Email exposure, <span>with receipts.</span></h1>
-      <p>Separate breach evidence, public profiles, indexed documents, and unverified mentions. See what a stranger can retrieve without logging in, and expand any breach to see the data types it exposed. Missing sources never count as clean results.</p>
+      <p>See who can learn what from your email address, how they reach it, and which public artefacts connect. Breach evidence, public profiles, documents, domain research, bounded negatives, and blind spots stay separate—missing sources never count as clean results.</p>
     </header>
 
     <section class="audit-box" aria-labelledby="audit-title">
@@ -36,12 +36,14 @@
               <span>Public-search depth</span>
               <select id="depth">
                 <option value="standard">Standard · 4 queries per target/provider</option>
-                <option value="thorough">Thorough · 6 queries per target/provider</option>
+                <option value="thorough">Thorough · 9 queries per target/provider</option>
               </select>
             </label>
             <label class="check"><input id="verify" type="checkbox" checked> Verify accessible HTML/text pages</label>
+            <label class="check"><input id="mx" type="checkbox" checked> Check custom-domain mail routing (DNS only)</label>
             <label class="check"><input id="save" type="checkbox" checked> Save JSON in <code>reports/</code></label>
           </div>
+          <div id="alias-suggestions" class="alias-suggestions hidden"></div>
         </details>
       </form>
       <div id="integrations" class="integrations" aria-live="polite">Checking source configuration…</div>
@@ -49,6 +51,37 @@
 
     <div id="run-meta" class="run-meta" aria-live="polite"></div>
     <section id="summary" aria-label="Audit summary"></section>
+
+    <section id="exposure-section" class="exposure-section hidden" aria-labelledby="exposure-title">
+      <div class="section-heading"><h2 id="exposure-title">Who can find what</h2><span id="exposure-count"></span></div>
+      <p class="section-help">The main exposure view: what the evidence reveals, who can reach it, and the route they can use. Select a row to inspect its supporting finding.</p>
+      <div id="verdict" class="verdict"></div>
+      <div id="target-comparisons" class="target-comparisons"></div>
+      <div class="matrix-toolbar">
+        <label>Audience <select id="matrix-audience"><option value="">All audiences</option></select></label>
+        <label>Address <select id="matrix-target"><option value="">All audited addresses</option></select></label>
+        <label class="negative-toggle"><input id="matrix-negatives" type="checkbox"> Include completed negatives</label>
+      </div>
+      <div class="matrix-wrap">
+        <table class="exposure-matrix">
+          <thead><tr><th>What can be learned</th><th>Who can reach it</th><th>How they find it</th><th>Evidence and confidence</th></tr></thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+      <p id="exposure-note" class="public-note"></p>
+    </section>
+
+    <section id="identity-section" class="identity-section hidden" aria-labelledby="identity-title">
+      <div class="section-heading"><h2 id="identity-title">Follow the public trail</h2><span id="identity-count"></span></div>
+      <p class="section-help">Only exact, returned-artefact links are chained automatically. A trail is an ownership lead, not identity proof.</p>
+      <div id="identity-trails" class="identity-trails"></div>
+    </section>
+
+    <section id="address-section" class="address-section hidden" aria-labelledby="address-title">
+      <div class="section-heading"><h2 id="address-title">What the address itself reveals</h2><span id="address-count"></span></div>
+      <p class="section-help">Provider, domain, role, and routing clues are separated from name guesses. Alias suggestions are never audited automatically.</p>
+      <div id="address-profiles" class="address-profiles"></div>
+    </section>
 
     <section id="public-profile" class="public-section hidden" aria-labelledby="public-title">
       <div class="section-heading"><h2 id="public-title">What a stranger can see</h2><span id="public-count"></span></div>
@@ -66,12 +99,22 @@
 
       <section class="finding-panel" aria-labelledby="findings-title">
         <div class="section-heading">
-          <h2 id="findings-title">Findings</h2>
-          <button id="download" class="secondary hidden" type="button">Download JSON</button>
+          <h2 id="findings-title">Supporting findings <span id="finding-filter-note"></span></h2>
+          <div id="download-actions" class="download-actions hidden">
+            <button id="download" class="secondary" type="button">Download full JSON</button>
+            <button id="download-redacted" class="secondary" type="button" title="Downloads a shareable summary with addresses, identities, URLs, and record details removed">Download redacted JSON</button>
+          </div>
         </div>
         <div id="findings" class="findings"></div>
       </section>
     </div>
+
+    <section id="coverage-section" class="lower-section hidden" aria-labelledby="coverage-title">
+      <div class="section-heading"><h2 id="coverage-title">Coverage and blind spots</h2><span id="coverage-count"></span></div>
+      <p class="section-help">A negative applies only to one completed source and its bounded scope. Missing checks are not clean results.</p>
+      <div id="coverage-groups" class="coverage-groups"></div>
+      <div id="coverage-limits" class="coverage-limits"></div>
+    </section>
 
     <section id="actions-section" class="lower-section hidden">
       <div class="section-heading"><h2>Recommended next steps</h2></div>
@@ -92,7 +135,7 @@
     </section>
 
     <footer>
-      <strong>Local only.</strong> This server binds to 127.0.0.1. Connectors query third-party public services using the audited address; Gravatar receives a hash. No login, registration, or password-reset flows are used.<br>
+      <strong>Local only.</strong> This server binds to 127.0.0.1. Connectors query documented third-party services as described in each source card; Gravatar receives a hash and Have I Been Squatted receives only the domain. Optional DNS MX lookup sends only a custom domain. No login, registration, or password-reset flows are used.<br>
       “Not found” applies only to a source that completed successfully. Public exposure does not prove that the address is the account’s login.
     </footer>
   </main>

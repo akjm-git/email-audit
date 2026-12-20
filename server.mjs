@@ -12,6 +12,8 @@ import { createAvatarHandler } from "./src/server/avatars.mjs";
 import { headers, respondJson } from "./src/server/http.mjs";
 import { listReports, loadReport, readReportFile } from "./src/server/reports.mjs";
 import { streamAudit } from "./src/server/stream.mjs";
+import { handleRedaction } from "./src/server/redact.mjs";
+import { SOURCE_CATALOG } from "./src/source-catalog.mjs";
 
 const PORT = Number(process.env.PORT || 7778);
 const STATIC = {
@@ -32,6 +34,7 @@ export function createAuditServer({ audit = buildReport, avatarFetch = fetch } =
     let url;
     try { url = new URL(req.url, "http://localhost"); }
     catch { return respondJson(res, 400, { error: "Invalid request URL" }); }
+    if (req.method === "POST" && url.pathname === "/api/redact") return handleRedaction(req, res);
     if (req.method !== "GET") return respondJson(res, 405, { error: "Method not allowed" });
     if (STATIC[url.pathname]) {
       const name = STATIC[url.pathname];
@@ -42,7 +45,14 @@ export function createAuditServer({ audit = buildReport, avatarFetch = fetch } =
       } catch { return respondJson(res, 500, { error: `Unable to read ${name}` }); }
     }
     if (url.pathname === "/api/avatar") return serveAvatar(res, url);
-    if (url.pathname === "/api/config") return respondJson(res, 200, { integrations: integrationStatus() });
+    if (url.pathname === "/api/config") {
+      const integrations = integrationStatus();
+      const connectors = Object.entries(SOURCE_CATALOG).map(([source, item]) => ({
+        source, label: item.label, keyless: Boolean(item.keyless),
+        ready: Boolean(item.keyless || (item.credential && integrations[item.credential])),
+      }));
+      return respondJson(res, 200, { integrations, connectors });
+    }
     if (url.pathname === "/api/reports") return respondJson(res, 200, { reports: listReports() });
     if (url.pathname === "/api/report") {
       const report = loadReport(url.searchParams.get("name") || "");
@@ -67,7 +77,7 @@ export function createAuditServer({ audit = buildReport, avatarFetch = fetch } =
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = createAuditServer();
   server.listen(PORT, "127.0.0.1", () => {
-    console.log(`\nEmail Exposure Audit V2 → http://localhost:${PORT}`);
+    console.log(`\nEmail Exposure Audit V3 → http://localhost:${PORT}`);
     console.log("Listening on 127.0.0.1 only. Do not expose this service.\n");
   });
 }

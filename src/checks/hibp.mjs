@@ -1,4 +1,5 @@
 import { finding, messageOf, sleep, sourceResult } from "../core.mjs";
+import { dataTagsFromClasses } from "../exposure.mjs";
 import { request } from "../http.mjs";
 
 function hibpBreachItems(data) {
@@ -68,12 +69,25 @@ export async function auditHIBP(email, ctx) {
     const hasPasswords = breaches.some((b) => b.hasPasswords);
     findings.push(finding(source, email, "known_breach", `${breaches.length} known HIBP breach${breaches.length === 1 ? "" : "es"}`,
       hasPasswords ? "At least one breach includes password data. Rotate every reused password." : "Review the listed breach data classes and affected accounts.",
-      { severity: hasPasswords ? "high" : "warn", items: breaches }));
+      {
+        severity: hasPasswords ? "high" : "warn", items: breaches,
+        exposure: {
+          audience: "corpus_subscriber", visibility: "restricted_api", discoverability: "exact_address_search",
+          dataExposed: [...new Set(["email_address", "breach_metadata", ...dataTagsFromClasses(breaches.flatMap((item) => item.dataClasses))])],
+          identityLinked: true,
+        },
+      }));
   }
   if (pastes?.length) {
     findings.push(finding(source, email, "public_paste", `${pastes.length} HIBP paste${pastes.length === 1 ? "" : "s"}`,
       "The address appeared in pasted content indexed by HIBP. Review the paste metadata without republishing any exposed secrets.",
-      { severity: "warn", items: pastes }));
+      {
+        severity: "warn", items: pastes,
+        exposure: {
+          audience: "corpus_subscriber", visibility: "restricted_api", discoverability: "exact_address_search",
+          dataExposed: ["email_address", "paste_mention", "public_mention"], identityLinked: null,
+        },
+      }));
   }
   return sourceResult(source, label, email, findings.length ? "found" : (errors.length ? "unavailable" : "not_found"), findings, {
     ...(errors.length ? { partial: true, warnings: errors } : {}),

@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import {
-  auditGitHubCommits, auditHIBP, auditLeakCheck, buildReport,
+  auditGitHubCommits, auditHIBP, auditLeakCheck, auditWebSearch, buildReport,
   normalizeBreachName,
 } from "../audit.mjs";
 import { createAuditServer } from "../server.mjs";
 
-const noKeys = { hibp: "", github: "", brave: "", googleKey: "", googleCx: "" };
+const noKeys = { hibp: "", github: "", gitlab: "", hibs: "", brave: "", googleKey: "", googleCx: "" };
 const context = (fetchImpl, extra = {}) => ({ fetchImpl, keys: noKeys, hibpDelayMs: 0, ...extra });
 
 test("breach name normalisation matches domains, casing, and spacing variants", () => {
@@ -57,6 +57,31 @@ test("LeakCheck sources inherit HIBP catalogue data classes when names match", a
   const second = await auditLeakCheck("other@example.com", ctx);
   assert.equal(second.status, "found");
   assert.equal(catalogueFetches, 1);
+});
+
+test("web search suppresses low-confidence hits without the address", async () => {
+  const fetchImpl = async (url) => {
+    const value = String(url);
+    if (value.startsWith("https://api.search.brave.com/")) {
+      return Response.json({
+        web: {
+          results: [
+            { title: "About me", url: "https://myaccount.google.com/intro/profile", description: "Choose what personal info to show" },
+            { title: "Contact person@example.com", url: "https://example.com/contact", description: "Reach person@example.com for support" },
+            { title: "Email Finder", url: "https://finder.example.com/", description: "Find anyone's email" },
+          ],
+        },
+      });
+    }
+    throw new Error(`Unexpected URL ${value}`);
+  };
+  const result = await auditWebSearch("person@example.com", "brave", context(fetchImpl, {
+    keys: { ...noKeys, brave: "key" }, verifyWeb: false,
+  }));
+  assert.equal(result.status, "found");
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].url, "https://example.com/contact");
+  assert.equal(result.findings[0].confidence, "medium");
 });
 
 test("HIBP breach items carry per-breach data classes", async () => {
@@ -133,7 +158,7 @@ test("public profile snapshot aggregates public artefacts without account checks
     if (value.startsWith("https://api.github.com/search/issues")) return Response.json({ items: [] });
     throw new Error(`Unexpected URL ${value}`);
   };
-  const report = await buildReport("person@example.com", { fetchImpl, credentials: noKeys });
+  const report = await buildReport("person@example.com", { fetchImpl, credentials: noKeys, mxLookup: false });
   assert.equal(report.publicProfile.profiles.length, 1);
   const profile = report.publicProfile.profiles[0];
   assert.equal(profile.source, "gravatar");

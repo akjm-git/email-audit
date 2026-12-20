@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 
 import { basename, join } from "node:path";
 import { REPORTS } from "../paths.mjs";
 import { reportFilename } from "../report.mjs";
+import { normalizeReport } from "../compat.mjs";
 
 export const REPORT_RE = /^osint-report-[a-z0-9_]+-\d{8}T\d{6}Z\.json$/i;
 
@@ -27,7 +28,7 @@ export function readReportFile(name) {
 export function loadReport(name) {
   const body = readReportFile(name);
   if (!body) return null;
-  try { return JSON.parse(body.toString("utf8")); } catch { return null; }
+  try { return normalizeReport(JSON.parse(body.toString("utf8"))); } catch { return null; }
 }
 
 export function listReports() {
